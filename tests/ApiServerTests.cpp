@@ -55,6 +55,13 @@ class ApiServerTest : public ::testing::Test {
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
   }
 
+  void SetUp() override {
+    const auto source = testDirectory / "sorting_source";
+    std::filesystem::create_directories(source);
+    configManager->getConfig().sourceFolder = source;
+    configManager->getConfig().destinationFolder = testDirectory / "sorting_destination";
+  }
+
   static void TearDownTestSuite() {
     // Make sure a test does not leave
     // the fake sorting operation running.
@@ -351,6 +358,40 @@ TEST_F(ApiServerTest, StartSortingReturnsRunning) {
   }
 
   EXPECT_EQ(sortingController->getStatus(), SortingStatus::Completed);
+}
+
+TEST_F(ApiServerTest, StartSortingRejectsInvalidConfiguration) {
+  holdSorting.store(false);
+  sortingStarted.store(false);
+
+  const Config originalConfig = configManager->getConfig();
+  const SortingStatus originalStatus = sortingController->getStatus();
+  configManager->getConfig().sourceFolder.clear();
+  configManager->getConfig().destinationFolder = testDirectory / "destination";
+
+  auto client = drogon::HttpClient::newHttpClient("http://127.0.0.1:" + std::to_string(port));
+
+  auto request = drogon::HttpRequest::newHttpRequest();
+  request->setMethod(drogon::Post);
+  request->setPath("/api/sorting/start");
+
+  auto result = client->sendRequest(request);
+
+  for (int i = 0; i < 100 && sortingController->getStatus() == SortingStatus::Running; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+
+  configManager->getConfig() = originalConfig;
+
+  ASSERT_EQ(result.first, drogon::ReqResult::Ok);
+  ASSERT_NE(result.second, nullptr);
+  EXPECT_EQ(result.second->getStatusCode(), drogon::k400BadRequest);
+
+  const auto json = result.second->getJsonObject();
+  ASSERT_NE(json, nullptr);
+  EXPECT_EQ((*json)["error"].asString(), "Invalid configuration");
+  EXPECT_FALSE(sortingStarted.load());
+  EXPECT_EQ(sortingController->getStatus(), originalStatus);
 }
 
 TEST_F(ApiServerTest, StartSortingReturnsConflictWhenAlreadyRunning) {

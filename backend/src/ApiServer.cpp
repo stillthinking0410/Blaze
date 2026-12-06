@@ -92,6 +92,17 @@ void ApiServer::registerRoutes() {
       "/api/sorting/start",
       [this](const drogon::HttpRequestPtr&,
              std::function<void(const drogon::HttpResponsePtr&)>&& callback) {
+        if (!configManager_.validate()) {
+          Json::Value response;
+          response["error"] = "Invalid configuration";
+
+          auto httpResponse = drogon::HttpResponse::newHttpJsonResponse(response);
+          httpResponse->setStatusCode(drogon::k400BadRequest);
+
+          callback(httpResponse);
+          return;
+        }
+
         if (!sortingController_.start()) {
           Json::Value response;
 
