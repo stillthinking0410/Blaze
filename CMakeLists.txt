@@ -189,6 +189,11 @@ target_link_libraries(
     drogon
 )
 
+add_executable(BlazeStartupTest tests/StartUpTests.cpp)
+target_link_libraries(BlazeStartupTest PRIVATE GTest::gtest_main nlohmann_json::nlohmann_json)
+target_compile_definitions(BlazeStartupTest PRIVATE BLAZE_EXECUTABLE="$<TARGET_FILE:Blaze>")
+add_dependencies(BlazeStartupTest Blaze)
+
 # ============================================================
 # Testing
 # ============================================================
@@ -203,3 +208,6 @@ gtest_discover_tests(
 
 add_test(NAME ApiServerShutdownTest COMMAND BlazeShutdownTest)
 set_tests_properties(ApiServerShutdownTest PROPERTIES TIMEOUT 15)
+
+add_test(NAME ApiServerStartupTest COMMAND BlazeStartupTest)
+set_tests_properties(ApiServerStartupTest PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)

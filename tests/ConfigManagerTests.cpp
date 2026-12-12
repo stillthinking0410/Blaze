@@ -246,7 +246,27 @@ TEST_F(ConfigManagerTest, RejectsZeroMaxThreads) {
 
   config.maxThreads = 0;
 
+  std::filesystem::create_directories(config.sourceFolder);
+
   EXPECT_FALSE(manager.validate());
+}
+
+TEST_F(ConfigManagerTest, AcceptsDefaultSettingsWithoutFolders) {
+  Logger logger(logPath_);
+
+  ConfigManager manager(configPath_, logger);
+
+  EXPECT_TRUE(manager.validateSettings());
+}
+
+TEST_F(ConfigManagerTest, RejectsSettingsWithZeroMaxThreads) {
+  Logger logger(logPath_);
+
+  ConfigManager manager(configPath_, logger);
+
+  manager.getConfig().maxThreads = 0;
+
+  EXPECT_FALSE(manager.validateSettings());
 }
 
 TEST_F(ConfigManagerTest, AcceptsValidConfiguration) {

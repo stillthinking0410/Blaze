@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
+#include <string>
 #include <thread>
 
 #include "ApiServer.hpp"
@@ -19,10 +20,31 @@ static_assert(std::atomic_bool::is_always_lock_free,
 
 }  // namespace
 
-int main() {
-  Logger logger("../logs/blaze.log");
+int main(int argc, char* argv[]) {
+  std::filesystem::path dataDirectory;
+  std::filesystem::path configPath = "../config/config.json";
+  std::filesystem::path logPath = "../logs/blaze.log";
 
-  ConfigManager configManager("../config/config.json", logger);
+  if (argc != 1) {
+    if (argc != 3 || std::string(argv[1]) != "--data-dir") {
+      std::cerr << "Usage: Blaze [--data-dir <absolute-path>]\n";
+      return 1;
+    }
+
+    dataDirectory = argv[2];
+
+    if (!dataDirectory.is_absolute()) {
+      std::cerr << "Data directory must be an absolute path\n";
+      return 1;
+    }
+
+    configPath = dataDirectory / "config" / "config.json";
+    logPath = dataDirectory / "logs" / "blaze.log";
+  }
+
+  Logger logger(logPath);
+
+  ConfigManager configManager(configPath, logger);
 
   if (!logger.initialize()) {
     std::cerr << "Failed to initialize Blaze logger\n";
@@ -34,7 +56,12 @@ int main() {
     return 1;
   }
 
-  if (!configManager.validate()) {
+  const auto& config = configManager.getConfig();
+  const bool noFolders = config.sourceFolder.empty() && config.destinationFolder.empty();
+
+  const bool valid = noFolders ? configManager.validateSettings() : configManager.validate();
+
+  if (!valid) {
     std::cerr << "Invalid configuration\n";
     return 1;
   }

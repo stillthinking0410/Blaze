@@ -24,6 +24,8 @@ class ConfigManager {
 
   const Config& getConfig() const;
 
+  bool validateSettings() const;
+
  private:
   bool createDefaultConfig() const;
 

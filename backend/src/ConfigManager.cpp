@@ -136,6 +136,10 @@ bool ConfigManager::validate() const {
     return false;
   }
 
+  return validateSettings();
+}
+
+bool ConfigManager::validateSettings() const {
   if (config_.maxThreads == 0) {
     logger_.error("Maximum thread count must be greater than zero.");
 
