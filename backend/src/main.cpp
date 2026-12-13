@@ -56,7 +56,12 @@ int main(int argc, char* argv[]) {
     return 1;
   }
 
-  const auto& config = configManager.getConfig();
+  auto& config = configManager.getConfig();
+
+  if (!dataDirectory.empty() && config.databasePath.is_relative()) {
+    config.databasePath = dataDirectory / config.databasePath;
+  }
+
   const bool noFolders = config.sourceFolder.empty() && config.destinationFolder.empty();
 
   const bool valid = noFolders ? configManager.validateSettings() : configManager.validate();
@@ -83,12 +88,28 @@ int main(int argc, char* argv[]) {
 
   std::thread shutdownThread([&] {
     while (!serverFinished.load()) {
-      if (shutdownRequested.load()) {
+      if (shutdownRequested.load() || apiServer.isShutdownRequested()) {
         while (!serverReady.load() && !serverFinished.load()) {
           std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
 
         if (serverReady.load()) {
+          if (sortingController.getStatus() == SortingStatus::Running) {
+            sortingController.requestCancellation();
+          }
+
+          while (!serverFinished.load()) {
+            const SortingStatus status = sortingController.getStatus();
+            if (status != SortingStatus::Running && status != SortingStatus::Cancelling) {
+              break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+          }
+
+          if (serverFinished.load()) {
+            return;
+          }
+
           apiServer.shutdown();
         }
         return;

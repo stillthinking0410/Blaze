@@ -667,6 +667,43 @@ TEST_F(ApiServerTest, CancelSortingReturnsCancelling) {
   EXPECT_EQ(sortingController->getStatus(), SortingStatus::Cancelled);
 }
 
+TEST_F(ApiServerTest, ShutdownRequestCancelsActiveSorting) {
+  holdSorting.store(true);
+  sortingStarted.store(false);
+
+  auto client = drogon::HttpClient::newHttpClient("http://127.0.0.1:" + std::to_string(port));
+
+  auto startRequest = drogon::HttpRequest::newHttpRequest();
+  startRequest->setMethod(drogon::Post);
+  startRequest->setPath("/api/sorting/start");
+  auto startResult = client->sendRequest(startRequest);
+  ASSERT_EQ(startResult.first, drogon::ReqResult::Ok);
+  ASSERT_NE(startResult.second, nullptr);
+  ASSERT_EQ(startResult.second->getStatusCode(), drogon::k200OK);
+
+  for (int i = 0; i < 100 && !sortingStarted.load(); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  ASSERT_TRUE(sortingStarted.load());
+
+  auto shutdownRequest = drogon::HttpRequest::newHttpRequest();
+  shutdownRequest->setMethod(drogon::Post);
+  shutdownRequest->setPath("/api/shutdown");
+  auto shutdownResult = client->sendRequest(shutdownRequest);
+
+  ASSERT_EQ(shutdownResult.first, drogon::ReqResult::Ok);
+  ASSERT_NE(shutdownResult.second, nullptr);
+  EXPECT_EQ(shutdownResult.second->getStatusCode(), drogon::k202Accepted);
+  EXPECT_TRUE(server->isShutdownRequested());
+
+  for (int i = 0; i < 100 && sortingController->getStatus() != SortingStatus::Cancelled; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  EXPECT_EQ(sortingController->getStatus(), SortingStatus::Cancelled);
+
+  holdSorting.store(false);
+}
+
 TEST_F(ApiServerTest, CancelSortingReturnsConflictWhenNotRunning) {
   holdSorting.store(false);
 

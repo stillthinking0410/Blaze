@@ -52,8 +52,9 @@ class StartupTest : public ::testing::Test {
     }
   }
 
-  void writeConfig(const nlohmann::json& config) {
-    std::ofstream file(testDirectory_ / "config" / "config.json");
+  void writeConfig(const std::filesystem::path& path, const nlohmann::json& config) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream file(path);
     ASSERT_TRUE(file.is_open());
     file << config.dump();
     file.close();
@@ -200,6 +201,78 @@ class StartupTest : public ::testing::Test {
     return std::nullopt;
   }
 
+  std::optional<std::string> postRequest(const std::string& path) {
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+      ADD_FAILURE() << "socket failed, errno=" << errno;
+      return std::nullopt;
+    }
+    timeval timeout{1, 0};
+    if (::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0) {
+      ADD_FAILURE() << "setsockopt failed, errno=" << errno;
+      ::close(fd);
+      return std::nullopt;
+    }
+#ifdef SO_NOSIGPIPE
+    int noSigpipe = 1;
+    if (::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe, sizeof(noSigpipe)) != 0) {
+      ADD_FAILURE() << "setsockopt failed, errno=" << errno;
+      ::close(fd);
+      return std::nullopt;
+    }
+#endif
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = htons(8080);
+    if (::connect(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+      ADD_FAILURE() << "connect failed, errno=" << errno;
+      ::close(fd);
+      return std::nullopt;
+    }
+
+    const std::string request = "POST " + path +
+                                " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n"
+                                "Content-Length: 0\r\n\r\n";
+#ifdef MSG_NOSIGNAL
+    const int flags = MSG_NOSIGNAL;
+#else
+    const int flags = 0;
+#endif
+    const auto sent = ::send(fd, request.data(), request.size(), flags);
+    if (sent != static_cast<ssize_t>(request.size())) {
+      ADD_FAILURE() << "Failed to send sorting request";
+      ::close(fd);
+      return std::nullopt;
+    }
+
+    std::string response;
+    char buffer[4096];
+    ssize_t received;
+    while ((received = ::recv(fd, buffer, sizeof(buffer), 0)) > 0) {
+      response.append(buffer, static_cast<std::size_t>(received));
+    }
+    const int receiveError = errno;
+    ::close(fd);
+    if (received < 0) {
+      ADD_FAILURE() << "Failed to receive sorting response, errno=" << receiveError;
+      return std::nullopt;
+    }
+    return response;
+  }
+
+  std::optional<std::string> startSorting() {
+    return postRequest("/api/sorting/start");
+  }
+
+  bool waitForFile(const std::filesystem::path& path) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!std::filesystem::exists(path) && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return std::filesystem::exists(path);
+  }
+
   void expectStartupFailure() {
     startBackend();
     ASSERT_FALSE(HasFatalFailure());
@@ -225,6 +298,23 @@ TEST_F(StartupTest, StartsWithoutConfiguredFolders) {
   EXPECT_EQ((*config)["destinationFolder"], "");
 }
 
+TEST_F(StartupTest, ShutdownRequestExitsBackendCleanly) {
+  assertPortAvailable();
+  ASSERT_FALSE(HasFatalFailure());
+  startBackend();
+  ASSERT_FALSE(HasFatalFailure());
+  ASSERT_TRUE(waitForConfig().has_value());
+
+  const auto response = postRequest("/api/shutdown");
+  ASSERT_TRUE(response.has_value());
+  EXPECT_EQ(response->find("HTTP/1.1 202"), 0);
+
+  const auto status = waitForExit(std::chrono::seconds(5));
+  ASSERT_TRUE(status.has_value()) << "Backend did not exit after shutdown request";
+  ASSERT_TRUE(WIFEXITED(*status));
+  EXPECT_EQ(WEXITSTATUS(*status), 0);
+}
+
 TEST_F(StartupTest, StartsWithAbsoluteDataDirectory) {
   assertPortAvailable();
   ASSERT_FALSE(HasFatalFailure());
@@ -240,12 +330,111 @@ TEST_F(StartupTest, StartsWithAbsoluteDataDirectory) {
   EXPECT_FALSE(std::filesystem::exists(testDirectory_ / "config" / "config.json"));
 }
 
+TEST_F(StartupTest, StartsWithConfiguredFoldersInDataDirectory) {
+  assertPortAvailable();
+  ASSERT_FALSE(HasFatalFailure());
+
+  const auto dataDirectory = std::filesystem::absolute(testDirectory_ / "app-data");
+  const auto source = testDirectory_ / "source";
+  const auto destination = testDirectory_ / "destination";
+  std::filesystem::create_directories(source);
+  writeConfig(dataDirectory / "config" / "config.json",
+              {{"sourceFolder", source.string()},
+               {"destinationFolder", destination.string()},
+               {"maxThreads", 4}});
+
+  startBackend("--data-dir", dataDirectory.c_str());
+  ASSERT_FALSE(HasFatalFailure());
+
+  const auto config = waitForConfig();
+  ASSERT_TRUE(config.has_value());
+  EXPECT_EQ((*config)["sourceFolder"], source.string());
+  EXPECT_EQ((*config)["destinationFolder"], destination.string());
+}
+
+TEST_F(StartupTest, CreatesDefaultDatabaseInsideDataDirectoryWhenSortingStarts) {
+  assertPortAvailable();
+  ASSERT_FALSE(HasFatalFailure());
+
+  const auto dataDirectory = std::filesystem::absolute(testDirectory_ / "app-data");
+  const auto source = testDirectory_ / "source";
+  const auto destination = testDirectory_ / "destination";
+  std::filesystem::create_directories(source);
+  writeConfig(dataDirectory / "config" / "config.json",
+              {{"sourceFolder", source.string()},
+               {"destinationFolder", destination.string()},
+               {"maxThreads", 4}});
+
+  startBackend("--data-dir", dataDirectory.c_str());
+  ASSERT_FALSE(HasFatalFailure());
+  ASSERT_TRUE(waitForConfig().has_value());
+
+  const auto response = startSorting();
+  ASSERT_TRUE(response.has_value());
+  EXPECT_EQ(response->find("HTTP/1.1 200"), 0);
+
+  const auto databasePath = dataDirectory / "database" / "blaze.db";
+  EXPECT_TRUE(waitForFile(databasePath))
+      << "Expected sorting to create the database under --data-dir";
+}
+
+TEST_F(StartupTest, PreservesAbsoluteDatabasePathWithDataDirectory) {
+  assertPortAvailable();
+  ASSERT_FALSE(HasFatalFailure());
+
+  const auto dataDirectory = std::filesystem::absolute(testDirectory_ / "app-data");
+  const auto source = testDirectory_ / "source";
+  const auto destination = testDirectory_ / "destination";
+  const auto databasePath = testDirectory_ / "custom-database" / "blaze.db";
+  std::filesystem::create_directories(source);
+  writeConfig(dataDirectory / "config" / "config.json",
+              {{"sourceFolder", source.string()},
+               {"destinationFolder", destination.string()},
+               {"databasePath", databasePath.string()},
+               {"maxThreads", 4}});
+
+  startBackend("--data-dir", dataDirectory.c_str());
+  ASSERT_FALSE(HasFatalFailure());
+  ASSERT_TRUE(waitForConfig().has_value());
+
+  const auto response = startSorting();
+  ASSERT_TRUE(response.has_value());
+  ASSERT_EQ(response->find("HTTP/1.1 200"), 0);
+
+  EXPECT_TRUE(waitForFile(databasePath));
+  EXPECT_FALSE(std::filesystem::exists(dataDirectory / "custom-database" / "blaze.db"));
+}
+
+TEST_F(StartupTest, PreservesLegacyRelativeDatabasePathWithoutDataDirectory) {
+  assertPortAvailable();
+  ASSERT_FALSE(HasFatalFailure());
+
+  const auto source = testDirectory_ / "source";
+  std::filesystem::create_directories(source);
+  writeConfig(testDirectory_ / "config" / "config.json",
+              {{"sourceFolder", source.string()},
+               {"destinationFolder", (testDirectory_ / "destination").string()},
+               {"maxThreads", 4}});
+
+  startBackend();
+  ASSERT_FALSE(HasFatalFailure());
+  ASSERT_TRUE(waitForConfig().has_value());
+
+  const auto response = startSorting();
+  ASSERT_TRUE(response.has_value());
+  ASSERT_EQ(response->find("HTTP/1.1 200"), 0);
+
+  const auto databasePath = testDirectory_ / "runtime" / "database" / "blaze.db";
+  EXPECT_TRUE(waitForFile(databasePath));
+}
+
 TEST_F(StartupTest, StartsWithValidConfiguration) {
   assertPortAvailable();
   ASSERT_FALSE(HasFatalFailure());
   const auto source = testDirectory_ / "source";
   std::filesystem::create_directories(source);
-  writeConfig({{"sourceFolder", source.string()},
+  writeConfig(testDirectory_ / "config" / "config.json",
+              {{"sourceFolder", source.string()},
                {"destinationFolder", (testDirectory_ / "destination").string()},
                {"maxThreads", 4}});
   ASSERT_FALSE(HasFatalFailure());
@@ -258,7 +447,8 @@ TEST_F(StartupTest, StartsWithValidConfiguration) {
 }
 
 TEST_F(StartupTest, RejectsPartiallyConfiguredFolders) {
-  writeConfig({{"sourceFolder", ""}, {"destinationFolder", "destination"}, {"maxThreads", 4}});
+  writeConfig(testDirectory_ / "config" / "config.json",
+              {{"sourceFolder", ""}, {"destinationFolder", "destination"}, {"maxThreads", 4}});
   ASSERT_FALSE(HasFatalFailure());
   expectStartupFailure();
 }
@@ -266,13 +456,15 @@ TEST_F(StartupTest, RejectsPartiallyConfiguredFolders) {
 TEST_F(StartupTest, RejectsMissingDestinationForConfiguredSource) {
   const auto source = testDirectory_ / "source";
   std::filesystem::create_directories(source);
-  writeConfig({{"sourceFolder", source.string()}, {"destinationFolder", ""}, {"maxThreads", 4}});
+  writeConfig(testDirectory_ / "config" / "config.json",
+              {{"sourceFolder", source.string()}, {"destinationFolder", ""}, {"maxThreads", 4}});
   ASSERT_FALSE(HasFatalFailure());
   expectStartupFailure();
 }
 
 TEST_F(StartupTest, RejectsNonexistentConfiguredSource) {
-  writeConfig({{"sourceFolder", (testDirectory_ / "missing_source").string()},
+  writeConfig(testDirectory_ / "config" / "config.json",
+              {{"sourceFolder", (testDirectory_ / "missing_source").string()},
                {"destinationFolder", (testDirectory_ / "destination").string()},
                {"maxThreads", 4}});
   ASSERT_FALSE(HasFatalFailure());
@@ -280,7 +472,8 @@ TEST_F(StartupTest, RejectsNonexistentConfiguredSource) {
 }
 
 TEST_F(StartupTest, RejectsInvalidSettingsWithoutFolders) {
-  writeConfig({{"sourceFolder", ""}, {"destinationFolder", ""}, {"maxThreads", 0}});
+  writeConfig(testDirectory_ / "config" / "config.json",
+              {{"sourceFolder", ""}, {"destinationFolder", ""}, {"maxThreads", 0}});
   ASSERT_FALSE(HasFatalFailure());
   expectStartupFailure();
 }

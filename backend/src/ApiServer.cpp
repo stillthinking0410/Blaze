@@ -363,6 +363,25 @@ void ApiServer::registerRoutes() {
         callback(httpResponse);
       },
       {drogon::Post});
+
+  drogon::app().registerHandler(
+      "/api/shutdown",
+      [this](const drogon::HttpRequestPtr&,
+             std::function<void(const drogon::HttpResponsePtr&)>&& callback) {
+        const SortingStatus status = sortingController_.getStatus();
+        if (status == SortingStatus::Running || status == SortingStatus::Cancelling) {
+          sortingController_.requestCancellation();
+        }
+
+        Json::Value response;
+        response["status"] = "shutting_down";
+
+        auto httpResponse = drogon::HttpResponse::newHttpJsonResponse(response);
+        httpResponse->setStatusCode(drogon::k202Accepted);
+        callback(httpResponse);
+        shutdownRequested_.store(true);
+      },
+      {drogon::Post});
 }
 
 void ApiServer::start(const std::string& host, uint16_t port) {
@@ -393,4 +412,8 @@ void ApiServer::stopSSEWorkers() {
 void ApiServer::shutdown() {
   stopSSEWorkers();
   drogon::app().quit();
+}
+
+bool ApiServer::isShutdownRequested() const {
+  return shutdownRequested_.load();
 }

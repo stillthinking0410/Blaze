@@ -29,6 +29,7 @@ class ApiServer {
 
   void start(const std::string& host, uint16_t port);
   void shutdown();
+  bool isShutdownRequested() const;
 
  private:
   void registerRoutes();
@@ -38,6 +39,7 @@ class ApiServer {
   SortingController& sortingController_;
 
   std::atomic_bool shuttingDown_{false};
+  std::atomic_bool shutdownRequested_{false};
   std::mutex workerMutex_;
   std::vector<std::unique_ptr<WorkerRecord>> workers_;
 };
