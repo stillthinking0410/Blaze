@@ -1,0 +1,15 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/release/blaze"],
+    "macOS": {
+      "minimumSystemVersion": "26.0",
+      "signingIdentity": "-",
+      "hardenedRuntime": false
+    },
+    "resources": {
+      "binaries/macos-libs/": "macos-libs/",
+      "binaries/exiftool-13.69/": "exiftool/",
+      "binaries/macos-licenses/": "licenses/"
+    }
+  }
+}

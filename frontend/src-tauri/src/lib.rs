@@ -124,12 +124,43 @@ pub fn run() {
             let app_data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&app_data_dir)?;
 
-            let (mut events, child) = app
+            let command = app
                 .shell()
                 .sidecar("blaze")?
                 .args(["--data-dir"])
-                .arg(app_data_dir.as_os_str())
-                .spawn()?;
+                .arg(app_data_dir.as_os_str());
+
+            #[cfg(all(target_os = "macos", not(debug_assertions)))]
+            let command = {
+                let exiftool_dir = app.path().resource_dir()?.join("exiftool");
+                let launcher = exiftool_dir.join("exiftool");
+                if !launcher.is_file() || !std::path::Path::new("/usr/bin/perl").is_file() {
+                    return Err(std::io::Error::other(format!(
+                        "Bundled ExifTool or system Perl is unavailable: {}",
+                        launcher.display()
+                    ))
+                    .into());
+                }
+
+                let version = std::process::Command::new(&launcher)
+                    .args(["-config", "", "-ver"])
+                    .output()?;
+                if !version.status.success() || version.stdout.is_empty() {
+                    return Err(std::io::Error::other(format!(
+                        "Bundled ExifTool failed its startup check: {}",
+                        String::from_utf8_lossy(&version.stderr).trim()
+                    ))
+                    .into());
+                }
+
+                let mut paths = vec![exiftool_dir];
+                if let Some(path) = std::env::var_os("PATH") {
+                    paths.extend(std::env::split_paths(&path));
+                }
+                command.env("PATH", std::env::join_paths(paths)?)
+            };
+
+            let (mut events, child) = command.spawn()?;
             let (exit_sender, exit_receiver) = mpsc::channel();
             tauri::async_runtime::spawn(async move {
                 while let Some(event) = events.recv().await {

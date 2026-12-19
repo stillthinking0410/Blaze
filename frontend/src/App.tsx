@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import "./App.css";
 
+const apiBaseURL = import.meta.env.DEV ? "" : "http://127.0.0.1:8080";
+
 interface AppConfig {
   sourceFolder: string;
   destinationFolder: string;
@@ -67,8 +69,8 @@ function App() {
     async function loadInitialState() {
       try {
         const [configResponse, statusResponse] = await Promise.all([
-          fetch("/api/config"),
-          fetch("/api/sorting/status"),
+          fetch(`${apiBaseURL}/api/config`),
+          fetch(`${apiBaseURL}/api/sorting/status`),
         ]);
 
         if (!configResponse.ok || !statusResponse.ok) {
@@ -78,7 +80,7 @@ function App() {
         const config: AppConfig = await configResponse.json();
         const currentStatus: { status: SortingStatus } = await statusResponse.json();
 
-        const progressResponse = await fetch("/api/sorting/progress");
+        const progressResponse = await fetch(`${apiBaseURL}/api/sorting/progress`);
         const currentProgress: SortingProgress = progressResponse.ok
           ? await progressResponse.json()
           : initialProgress;
@@ -113,7 +115,7 @@ function App() {
     setSaving(true);
 
     try {
-      const response = await fetch("/api/config", {
+      const response = await fetch(`${apiBaseURL}/api/config`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -142,7 +144,7 @@ function App() {
 
     try {
       // Save the latest folder paths before starting the operation.
-      const configResponse = await fetch("/api/config", {
+      const configResponse = await fetch(`${apiBaseURL}/api/config`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -158,7 +160,7 @@ function App() {
 
       setProgress(initialProgress);
 
-      const response = await fetch("/api/sorting/start", {
+      const response = await fetch(`${apiBaseURL}/api/sorting/start`, {
         method: "POST",
       });
 
@@ -183,7 +185,7 @@ function App() {
     setCancelling(true);
 
     try {
-      const response = await fetch("/api/sorting/cancel", {
+      const response = await fetch(`${apiBaseURL}/api/sorting/cancel`, {
         method: "POST",
       });
 
@@ -204,7 +206,7 @@ function App() {
 
   const refreshStatus = useCallback(async () => {
     try {
-      const response = await fetch("/api/sorting/status");
+      const response = await fetch(`${apiBaseURL}/api/sorting/status`);
       if (!response.ok) return;
 
       const result: { status: SortingStatus } = await response.json();
@@ -212,7 +214,7 @@ function App() {
 
       if (!terminalStatuses.has(result.status)) return;
 
-      const progressResponse = await fetch("/api/sorting/progress");
+      const progressResponse = await fetch(`${apiBaseURL}/api/sorting/progress`);
       if (!progressResponse.ok) return;
 
       const finalProgress: SortingProgress = await progressResponse.json();
@@ -225,7 +227,7 @@ function App() {
   useEffect(() => {
     if (!isActive) return;
 
-    const events = new EventSource("/api/sorting/progress/stream");
+    const events = new EventSource(`${apiBaseURL}/api/sorting/progress/stream`);
 
     events.onmessage = (event) => {
       try {

@@ -128,6 +128,112 @@ TEST_F(ApiServerTest, GetConfigReturnsConfiguration) {
   EXPECT_EQ((*json)["destinationFolder"].asString(), "/test/destination");
 }
 
+TEST_F(ApiServerTest, AllowsTauriOriginForConfig) {
+  auto client = drogon::HttpClient::newHttpClient("http://127.0.0.1:" + std::to_string(port));
+  auto request = drogon::HttpRequest::newHttpRequest();
+
+  request->setMethod(drogon::Get);
+  request->setPath("/api/config");
+  request->addHeader("Origin", "tauri://localhost");
+
+  const auto result = client->sendRequest(request);
+
+  ASSERT_EQ(result.first, drogon::ReqResult::Ok);
+  ASSERT_NE(result.second, nullptr);
+  EXPECT_EQ(result.second->getHeader("Access-Control-Allow-Origin"), "tauri://localhost");
+}
+
+TEST_F(ApiServerTest, DoesNotAllowUnrelatedOriginForConfig) {
+  auto client = drogon::HttpClient::newHttpClient("http://127.0.0.1:" + std::to_string(port));
+  auto request = drogon::HttpRequest::newHttpRequest();
+
+  request->setMethod(drogon::Get);
+  request->setPath("/api/config");
+  request->addHeader("Origin", "https://example.com");
+
+  const auto result = client->sendRequest(request);
+
+  ASSERT_EQ(result.first, drogon::ReqResult::Ok);
+  ASSERT_NE(result.second, nullptr);
+  EXPECT_TRUE(result.second->getHeader("Access-Control-Allow-Origin").empty());
+}
+
+TEST_F(ApiServerTest, AllowsTauriConfigPreflight) {
+  auto client = drogon::HttpClient::newHttpClient("http://127.0.0.1:" + std::to_string(port));
+  auto request = drogon::HttpRequest::newHttpRequest();
+
+  request->setMethod(drogon::Options);
+  request->setPath("/api/config");
+  request->addHeader("Origin", "tauri://localhost");
+  request->addHeader("Access-Control-Request-Method", "PUT");
+  request->addHeader("Access-Control-Request-Headers", "content-type");
+
+  const auto result = client->sendRequest(request);
+
+  ASSERT_EQ(result.first, drogon::ReqResult::Ok);
+  ASSERT_NE(result.second, nullptr);
+  EXPECT_EQ(result.second->getStatusCode(), drogon::k204NoContent);
+  EXPECT_EQ(result.second->getHeader("Access-Control-Allow-Origin"), "tauri://localhost");
+  EXPECT_NE(result.second->getHeader("Access-Control-Allow-Methods").find("PUT"),
+            std::string::npos);
+  EXPECT_EQ(result.second->getHeader("Access-Control-Allow-Headers"), "Content-Type");
+}
+
+TEST_F(ApiServerTest, DoesNotAllowUnrelatedOriginForConfigPreflight) {
+  auto client = drogon::HttpClient::newHttpClient("http://127.0.0.1:" + std::to_string(port));
+  auto request = drogon::HttpRequest::newHttpRequest();
+
+  request->setMethod(drogon::Options);
+  request->setPath("/api/config");
+  request->addHeader("Origin", "https://example.com");
+  request->addHeader("Access-Control-Request-Method", "PUT");
+  request->addHeader("Access-Control-Request-Headers", "content-type");
+
+  const auto result = client->sendRequest(request);
+
+  ASSERT_EQ(result.first, drogon::ReqResult::Ok);
+  ASSERT_NE(result.second, nullptr);
+  EXPECT_TRUE(result.second->getHeader("Access-Control-Allow-Origin").empty());
+}
+
+TEST_F(ApiServerTest, DoesNotAllowDeleteConfigPreflight) {
+  auto client = drogon::HttpClient::newHttpClient("http://127.0.0.1:" + std::to_string(port));
+  auto request = drogon::HttpRequest::newHttpRequest();
+
+  request->setMethod(drogon::Options);
+  request->setPath("/api/config");
+  request->addHeader("Origin", "tauri://localhost");
+  request->addHeader("Access-Control-Request-Method", "DELETE");
+  request->addHeader("Access-Control-Request-Headers", "content-type");
+
+  const auto result = client->sendRequest(request);
+
+  ASSERT_EQ(result.first, drogon::ReqResult::Ok);
+  ASSERT_NE(result.second, nullptr);
+  EXPECT_EQ(result.second->getStatusCode(), drogon::k403Forbidden);
+}
+
+TEST_F(ApiServerTest, DoesNotAllowCustomHeaderForConfigPreflight) {
+  auto client = drogon::HttpClient::newHttpClient("http://127.0.0.1:" + std::to_string(port));
+  auto request = drogon::HttpRequest::newHttpRequest();
+
+  request->setMethod(drogon::Options);
+  request->setPath("/api/config");
+  request->addHeader("Origin", "tauri://localhost");
+  request->addHeader("Access-Control-Request-Method", "PUT");
+  request->addHeader("Access-Control-Request-Headers", "x-custom-header");
+
+  const auto result = client->sendRequest(request);
+
+  ASSERT_EQ(result.first, drogon::ReqResult::Ok);
+  ASSERT_NE(result.second, nullptr);
+  EXPECT_EQ(result.second->getStatusCode(), drogon::k204NoContent);
+  EXPECT_EQ(result.second->getHeader("Access-Control-Allow-Origin"), "tauri://localhost");
+  EXPECT_NE(result.second->getHeader("Access-Control-Allow-Methods").find("PUT"),
+            std::string::npos);
+  EXPECT_EQ(result.second->getHeader("Access-Control-Allow-Headers"), "Content-Type");
+}
+
 TEST_F(ApiServerTest, PutConfigUpdatesConfiguration) {
   const auto newSource = testDirectory / "new_source";
 
@@ -157,6 +263,54 @@ TEST_F(ApiServerTest, PutConfigUpdatesConfiguration) {
   ASSERT_EQ(result.first, drogon::ReqResult::Ok);
 
   ASSERT_NE(result.second, nullptr);
+
+  EXPECT_EQ(result.second->getStatusCode(), drogon::k200OK);
+
+  const auto json = result.second->getJsonObject();
+
+  ASSERT_NE(json, nullptr);
+
+  EXPECT_EQ((*json)["status"].asString(), "updated");
+
+  const Config& config = configManager->getConfig();
+
+  EXPECT_EQ(config.sourceFolder, newSource);
+
+  EXPECT_EQ(config.destinationFolder, newDestination);
+}
+
+TEST_F(ApiServerTest, AllowsTauriOriginForPutConfig) {
+  const auto newSource = testDirectory / "new_source";
+
+  const auto newDestination = testDirectory / "new_destination";
+
+  std::filesystem::create_directories(newSource);
+
+  auto client = drogon::HttpClient::newHttpClient("http://127.0.0.1:" + std::to_string(port));
+
+  auto request = drogon::HttpRequest::newHttpRequest();
+
+  request->setMethod(drogon::Put);
+  request->setPath("/api/config");
+  request->addHeader("Origin", "tauri://localhost");
+
+  Json::Value body;
+
+  body["sourceFolder"] = newSource.string();
+
+  body["destinationFolder"] = newDestination.string();
+
+  request->setContentTypeCode(drogon::CT_APPLICATION_JSON);
+
+  request->setBody(Json::writeString(Json::StreamWriterBuilder(), body));
+
+  auto result = client->sendRequest(request);
+
+  ASSERT_EQ(result.first, drogon::ReqResult::Ok);
+
+  ASSERT_NE(result.second, nullptr);
+
+  EXPECT_EQ(result.second->getHeader("Access-Control-Allow-Origin"), "tauri://localhost");
 
   EXPECT_EQ(result.second->getStatusCode(), drogon::k200OK);
 

@@ -3,4 +3,8 @@
 build/
 frontend/node_modules/
 frontend/dist/
+frontend/src-tauri/target/
+frontend/src-tauri/gen/schemas/
+frontend/src-tauri/binaries/
+frontend/config/config.json
 coverage/

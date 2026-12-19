@@ -2,6 +2,34 @@
 
 ApiServer::ApiServer(ConfigManager& configManager, SortingController& sortingController)
     : configManager_(configManager), sortingController_(sortingController) {
+  drogon::app().registerPreSendingAdvice(
+      [](const drogon::HttpRequestPtr& request, const drogon::HttpResponsePtr& response) {
+        if (request->path().starts_with("/api")) {
+          response->addHeader("Vary", "Origin");
+
+          if (request->getHeader("Origin") == "tauri://localhost") {
+            response->addHeader("Access-Control-Allow-Origin", "tauri://localhost");
+          }
+        }
+      });
+
+  drogon::app().registerPreRoutingAdvice([](const drogon::HttpRequestPtr& request,
+                                            drogon::AdviceCallback&& respond,
+                                            drogon::AdviceChainCallback&& next) {
+    if (request->method() == drogon::Options && request->path() == "/api/config" &&
+        request->getHeader("Origin") == "tauri://localhost" &&
+        request->getHeader("Access-Control-Request-Method") == "PUT") {
+      auto response = drogon::HttpResponse::newHttpResponse();
+      response->setStatusCode(drogon::k204NoContent);
+      response->addHeader("Access-Control-Allow-Methods", "PUT");
+      response->addHeader("Access-Control-Allow-Headers", "Content-Type");
+      respond(response);
+      return;
+    }
+
+    next();
+  });
+
   registerRoutes();
 }
 

@@ -35,7 +35,7 @@ Other platforms and distributable packages have not been verified.
 
 - Xcode Command Line Tools and a C++20 compiler
 - CMake 3.20 or newer and Git
-- OpenSSL 3, SQLite, JsonCpp, and ExifTool
+- OpenSSL 3, SQLite, JsonCpp, c-ares, Brotli, and ExifTool
 - Rust and Cargo, with the appropriate Tauri system prerequisites
 - Node.js `^20.19.0` or `>=22.12.0`, and npm
 
@@ -84,6 +84,33 @@ On first launch, both folder settings can be empty. Enter an existing source
 folder and a destination path in the interface before starting sorting. The
 current **Browse** buttons are disabled, so paths must be entered manually.
 Use temporary test folders and disposable files while evaluating the app.
+
+## macOS test bundle
+
+On a native macOS build host, rebuild the backend and prepare the release
+sidecar before building the app:
+
+```bash
+cmake --build build --target Blaze -j 4
+cd frontend
+bash scripts/prepare-macos-sidecar.sh && npx tauri build --bundles app --config src-tauri/tauri.macos-release.conf.json
+```
+
+The script uses the installed Homebrew libraries, checks their architecture and
+dependencies, and stages them separately from the development sidecar. It
+downloads and verifies ExifTool 13.69 when needed and caches the archive under
+`build/dependencies/`. Bundled library licenses and ExifTool's original README
+are included as resources. The packaged app requires `/usr/bin/perl` and uses
+the bundled ExifTool for the default `exifToolPath`; an explicitly configured
+path remains in effect.
+
+The output is `frontend/src-tauri/target/release/bundle/macos/Blaze.app`.
+This is an ad-hoc-signed test build, not a notarized distribution; downloaded
+copies may be blocked or warned about by macOS. Hardened runtime is disabled
+for this test build because ad-hoc-signed libraries do not have a developer
+team identity. The macOS MVP targets macOS 26 or newer. The build has been
+tested on the current Apple Silicon machine; an Intel build and clean-machine
+testing have not yet been performed.
 
 ## Data and configuration
 
@@ -184,10 +211,11 @@ The backend exposes a local HTTP API:
 
 ## Known limitations
 
-- The packaged frontend does not yet have a verified API connection strategy;
-  Vite's development proxy is unavailable in a packaged app.
-- Packaging the backend's native libraries and ExifTool for distribution is
-  unfinished. A successful local build does not prove a release is portable.
+- Packaged API connectivity has been tested on the current Apple silicon macOS only.
+  Windows and Linux support is deferred beyond the macOS MVP.
+- The macOS test bundle still needs clean-machine and Intel testing. DMG
+  creation is blocked on the current machine by disk-image permission errors.
+  Complete third-party license and redistribution review is still required.
 - The shutdown lifecycle with active SSE streams requires further investigation.
 - Desktop lifecycle testing has covered idle shutdown and one cancellation
   using temporary fixtures, not all failure or crash scenarios.
